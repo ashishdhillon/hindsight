@@ -98,16 +98,37 @@ class TestPortHealthOk:
         "handler",
         [
             reply(200, {"status": "healthy", "database": "disconnected"}),
+            reply(
+                200,
+                {
+                    "status": "healthy",
+                    "database": "connected",
+                    "worker_id": "worker-1",
+                    "is_shutdown": False,
+                },
+            ),
             reply(200, {"status": "ok"}),
             reply(200, ["not", "an", "object"]),
             reply(200, text="plain text"),
             reply(503, {"status": "healthy", "database": "connected"}),
         ],
-        ids=["db-down", "foreign-200", "json-array", "not-json", "503"],
+        ids=["db-down", "standalone-worker", "foreign-200", "json-array", "not-json", "503"],
     )
     def test_anything_else_is_not_healthy(self, handler):
         with serve(handler) as stub:
             assert DaemonEmbedManager._port_health_ok(stub.port) is False
+
+    def test_is_running_rejects_standalone_worker(self, monkeypatch):
+        worker_payload = {
+            "status": "healthy",
+            "database": "connected",
+            "worker_id": "worker-1",
+            "is_shutdown": False,
+        }
+        manager = DaemonEmbedManager()
+        with serve(reply(200, worker_payload)) as stub:
+            monkeypatch.setattr(manager, "get_url", lambda _profile: stub.base_url)
+            assert manager.is_running("hermes") is False
 
     def test_nothing_listening(self):
         assert DaemonEmbedManager._port_health_ok(closed_port()) is False

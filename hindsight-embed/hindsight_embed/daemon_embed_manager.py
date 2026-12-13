@@ -444,6 +444,11 @@ class DaemonEmbedManager(EmbedManager):
         paths = self._profile_manager.resolve_profile_paths(profile)
         return f"http://127.0.0.1:{paths.port}"
 
+    @staticmethod
+    def _is_worker_health_payload(health: object) -> bool:
+        """Return True when a /health JSON payload belongs to a standalone worker (#7466)."""
+        return isinstance(health, dict) and "worker_id" in health
+
     def is_running(self, profile: str) -> bool:
         """Check if daemon is running and responsive.
 
@@ -453,7 +458,15 @@ class DaemonEmbedManager(EmbedManager):
         """
         daemon_url = self.get_url(profile)
         response = _probe(f"{daemon_url}/health", LIVENESS_PROBE_TIMEOUT)
-        return response is not None and response.status_code == 200
+        if response is None or response.status_code != 200:
+            return False
+        if response.text:
+            try:
+                if self._is_worker_health_payload(response.json()):
+                    return False
+            except ValueError:
+                pass
+        return True
 
     def _dev_api_command(self) -> list[str] | None:
         """Return the dev-mode launch command when running inside the monorepo."""
@@ -1011,12 +1024,14 @@ class DaemonEmbedManager(EmbedManager):
 
     @staticmethod
     def _port_health_ok(port: int) -> bool:
-        """Return True when the listener on port responds like initialized Hindsight."""
+        """Return True when the listener on port responds like initialized Hindsight API."""
         response = _probe(f"http://127.0.0.1:{port}/health", HEALTH_PROBE_TIMEOUT)
         if response is None or response.status_code != 200:
             return False
         try:
             health = response.json()
+            if DaemonEmbedManager._is_worker_health_payload(health):
+                return False
             return health.get("status") == "healthy" and health.get("database") == "connected"
         except (ValueError, AttributeError):
             # Not JSON, or JSON that is not an object: not Hindsight's payload.

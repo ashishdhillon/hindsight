@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING, Any, Awaitable, Callable, Protocol
 from ...cancellation import OperationCancelledError
 from ...config import DEFAULT_RECALL_CHUNKS_MAX_TOKENS, DEFAULT_RECALL_MAX_TOKENS, get_config
 from ..decision_rerank_interface import EvidenceImage
-from ..llm_interface import LLM_TOOL_CHOICE_REQUIRED, LLMToolChoice
+from ..llm_interface import LLM_TOOL_CHOICE_REQUIRED, LLMToolChoice, OutputTooLongError
 from ..llm_trace import LLMQueueWait, reset_queue_wait_sink, set_queue_wait_sink
 from ..llm_transport import describe_llm_error
 from ..response_models import LLMToolCall, LLMToolCallResult
@@ -1541,9 +1541,14 @@ async def _run_reflect_agent_inner(
                     # Skip straight to final synthesis with whatever evidence we have: the
                     # prompt was too big for the model, which is a budgeting problem, not a
                     # broken dependency, and the evidence gathered so far is intact.
-                    if _is_context_overflow_error(e):
+                    if _is_context_overflow_error(e) or isinstance(e, OutputTooLongError):
+                        reason = (
+                            "Output token limit exceeded"
+                            if isinstance(e, OutputTooLongError)
+                            else "Context window exceeded"
+                        )
                         logger.warning(
-                            f"[REFLECT {reflect_id}] Context window exceeded on iteration {iteration + 1}, "
+                            f"[REFLECT {reflect_id}] {reason} on iteration {iteration + 1}, "
                             "forcing final synthesis from gathered evidence."
                         )
                         return await _forced_final_synthesis(iteration + 1)

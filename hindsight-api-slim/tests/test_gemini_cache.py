@@ -255,6 +255,28 @@ async def test_refreshes_after_ttl_margin(monkeypatch):
 # ---- Integration: feature flag + GeminiLLM accessor ----------------------
 
 
+def test_gemini_llm_pins_v1beta_api_version(monkeypatch):
+    """Gemini Developer API CachedContent endpoints live on v1beta (#7472)."""
+    from hindsight_api.engine.providers import gemini_llm
+
+    captured: dict = {}
+
+    def fake_client(**kwargs):
+        captured.update(kwargs)
+        return MagicMock()
+
+    monkeypatch.setattr(gemini_llm.genai, "Client", fake_client)
+    gemini_llm.GeminiLLM(
+        provider="gemini",
+        api_key="test-key",
+        base_url="",
+        model="gemini-2.5-flash",
+    )
+
+    assert captured["api_key"] == "test-key"
+    assert captured["http_options"].api_version == "v1beta"
+
+
 @pytest.mark.asyncio
 async def test_gemini_llm_returns_none_when_cache_disabled():
     """A directly-constructed GeminiLLM (no prompt_cache_enabled kwarg) does not

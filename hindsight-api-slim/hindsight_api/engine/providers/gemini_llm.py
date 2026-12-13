@@ -256,7 +256,12 @@ class GeminiLLM(LLMInterface):
         if not self.api_key:
             raise ValueError("Gemini provider requires api_key")
 
-        self._client = genai.Client(api_key=self.api_key)
+        # Pin v1beta so Gemini Developer API endpoints that only exist on v1beta
+        # (such as CachedContent / client.aio.caches.create) do not 404 (#7472).
+        self._client = genai.Client(
+            api_key=self.api_key,
+            http_options=genai_types.HttpOptions(api_version="v1beta"),
+        )
         logger.info(f"Gemini API: model={self.model}")
 
     def _apply_service_tier(self, config_kwargs: dict[str, Any]) -> None:

@@ -757,9 +757,12 @@ class HindsightMemoryProvider(MemoryProvider):
             return [str(Path.home() / ".hindsight")]
         return []
 
+    _EMBEDDED_404_RERESOLVE_THRESHOLD = 3
+
     def __init__(self):
         self._config = self._api_key = self._client = None
         self._embedded_url = None
+        self._embedded_consecutive_404s = 0
         self._client_lock = threading.Lock()
         self._api_url, self._mode = _DEFAULT_API_URL, "cloud"
         self._timeout, self._idle_timeout = _DEFAULT_TIMEOUT, _DEFAULT_IDLE_TIMEOUT
@@ -1303,27 +1306,57 @@ class HindsightMemoryProvider(MemoryProvider):
         """Schedule *coro* on the shared loop using the configured timeout."""
         return _run_sync(coro, timeout=self._timeout)
 
+    @staticmethod
+    def _is_missing_route_404(exc: BaseException) -> bool:
+        """True when a 404 looks like a missing HTTP route (e.g. wrong process on port) rather than a missing resource (#7468)."""
+        if getattr(exc, "status", None) != 404:
+            return False
+        body = getattr(exc, "body", None)
+        if not body:
+            return False
+        try:
+            parsed = json.loads(body) if isinstance(body, (str, bytes, bytearray)) else body
+            return isinstance(parsed, dict) and parsed.get("detail") == "Not Found"
+        except (ValueError, TypeError):
+            return False
+
     def _run_hindsight_operation(self, operation, *, repeatable: bool = True):
         """Run an async client operation, recreating the client and retrying once when its
-        connection went stale: for local_embedded, a daemon that is no longer there; in any mode,
-        a pooled connection the server already closed (#5734). The server may have read a request
-        it dropped mid-way, so that retry is only for a *repeatable* operation."""
+        connection went stale: for local_embedded, a daemon that is no longer there (or a
+        cached port now serving 404s, #7468); in any mode, a pooled connection the server
+        already closed (#5734). The server may have read a request it dropped mid-way, so
+        that retry is only for a *repeatable* operation."""
         try:
-            return self._run_sync(operation(self._get_client()))
+            result = self._run_sync(operation(self._get_client()))
+            self._embedded_consecutive_404s = 0
+            return result
         except Exception as exc:
             text = f"{type(exc).__name__}: {exc}".lower()
             stale_daemon = self._mode == "local_embedded" and any(m in text for m in _RETRIABLE_CONNECTION_MARKERS)
+            if not stale_daemon and self._mode == "local_embedded" and getattr(exc, "status", None) == 404:
+                if self._is_missing_route_404(exc):
+                    stale_daemon = True
+                    self._embedded_consecutive_404s = 0
+                else:
+                    self._embedded_consecutive_404s += 1
+                    if self._embedded_consecutive_404s >= self._EMBEDDED_404_RERESOLVE_THRESHOLD:
+                        stale_daemon = True
+                        self._embedded_consecutive_404s = 0
             if not stale_daemon and not (repeatable and _STALE_KEEPALIVE_MARKER in text):
                 raise
             logger.info("Hindsight connection went stale; recreating client and retrying once: %s", exc)
             with self._client_lock:
                 stale, self._client = self._client, None
+                if self._mode == "local_embedded":
+                    self._embedded_url = None
             if stale is not None:
                 # Close it, or its aiohttp session leaks ("Unclosed client session").
                 with contextlib.suppress(Exception):
                     self._run_sync(stale.aclose())
             client = self._get_client()
-            return self._run_sync(operation(client))
+            result = self._run_sync(operation(client))
+            self._embedded_consecutive_404s = 0
+            return result
 
     # -- retain writer thread + server-side visibility -------------------------
 

@@ -28,6 +28,8 @@ eventually-complete browsing rather than a consistent iterator. ``skip`` is appl
 
 from __future__ import annotations
 
+from ._like import escape_like_literal
+
 import json
 import logging
 import uuid
@@ -349,8 +351,8 @@ async def list_tags(
     pattern_clause = ""
     if pattern:
         # '*' is the wildcard, matched case-insensitively — same anchored ILIKE semantics as before.
-        params.append(pattern.replace("*", "%"))
-        pattern_clause = f"AND {tag_col} ILIKE $2"
+        params.append(escape_like_literal(pattern).replace("*", "%"))
+        pattern_clause = f"AND {tag_col} ILIKE $2 ESCAPE '!'"
     # A caller's forced tag scope: only memories it admits contribute tags or counts.
     groups = build_tag_groups_where_clause(tag_groups, len(params) + 1, table_alias=bank_prefix)
     params.extend(groups.params)

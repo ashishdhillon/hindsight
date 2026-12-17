@@ -15,6 +15,8 @@ Postgres, so the caller no longer acquires a connection it would not use.
 
 from __future__ import annotations
 
+from ._like import escape_like_literal
+
 import json
 import uuid
 from collections.abc import Callable, Mapping
@@ -366,7 +368,7 @@ async def select_document_ids(
     params: list[Any] = [bank_id]
     if selector.id_prefix is not None:
         # The prefix is a literal: escape LIKE's wildcards ("!" needs no quoting in either dialect).
-        literal = selector.id_prefix.replace("!", "!!").replace("%", "!%").replace("_", "!_")
+        literal = escape_like_literal(selector.id_prefix)
         params.append(f"{literal}%")
         where.append(f"id LIKE ${len(params)} ESCAPE '!'")
     tags_clause = build_tags_where_clause(selector.tags, param_offset=len(params) + 1, match=selector.tags_match)
@@ -729,7 +731,7 @@ async def list_documents(
             param_count += 1
             like = f"ILIKE ${param_count} ESCAPE '!'"
             query_conditions.append(f"(id {like} OR original_text {like})")
-            literal = search_query.replace("!", "!!").replace("%", "!%").replace("_", "!_")
+            literal = escape_like_literal(search_query)
             query_params.append(f"%{literal}%")
             match_columns = (
                 f"CASE WHEN id {like} THEN 1 ELSE 0 END AS id_matched, "

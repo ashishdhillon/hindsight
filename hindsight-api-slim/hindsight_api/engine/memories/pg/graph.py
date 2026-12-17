@@ -28,6 +28,8 @@ answers them with zeroes rather than with SQL.
 
 from __future__ import annotations
 
+from ._like import escape_like_literal
+
 import logging
 import time
 import uuid as uuid_module
@@ -222,8 +224,8 @@ async def graph_units(
         conditions.append(f"(chunk_id = ${len(params)} OR (fact_type = 'observation' AND {obs}))")
 
     if search_query:
-        params.append(f"%{search_query}%")
-        conditions.append(f"(text ILIKE ${len(params)} OR context ILIKE ${len(params)})")
+        params.append(f"%{escape_like_literal(search_query)}%")
+        conditions.append(f"(text ILIKE ${len(params)} ESCAPE '!' OR context ILIKE ${len(params)} ESCAPE '!')")
 
     if tags:
         tag_clause = build_tags_where_clause_simple(tags, len(params) + 1, match=tags_match)
